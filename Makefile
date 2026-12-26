@@ -1,27 +1,32 @@
 export CGO_ENABLED = 0
 export VERSION     = ${shell git describe --tags 2>/dev/null}
+export SOURCE_DATE_EPOCH = ${shell git log ${VERSION} -1 --pretty=%ct}
 export SOURCE_DATE_ISO = ${shell TZ=UTC git log ${VERSION} -1 --date=iso-local --pretty=%cd}
 
 
 BIN        = mullvad-upgrade-tunnel
-GO_LDFLAGS = -buildid= -s -w -X main.VERSION=${VERSION}
+GO_LDFLAGS = -buildid= -s -w -X main.VERSION=${VERSION} -X main.buildTimestamp=${SOURCE_DATE_EPOCH}
+
+USE_GHCR ?= no
+
+# Opt-in ghcr makes build possible for end users.
+ifeq ($(USE_GHCR), yes)
+	REPLACE_GHCR := cat
+else
+	REPLACE_GHCR := sed 's~^FROM ghcr.io/.* AS build$$~FROM apt AS build~g'
+endif
 
 .PHONY: all
 all: ${BIN}
 
 .PHONY: ${BIN}
 ${BIN}:
-	go build -a -trimpath -buildvcs=false -ldflags "${GO_LDFLAGS}" \
+	go build -trimpath -buildvcs=true -ldflags "${GO_LDFLAGS}" \
 		-o ${BIN} ./cmd/mullvad-upgrade-tunnel
 
 .PHONY: install
 install:
 	go install
-
-.PHONY: grpc
-grpc:
-	protoc --go_out=. --go_opt=paths=source_relative \
-		--go-grpc_out=. --go-grpc_opt=paths=source_relative internal/grpc/ephemeralpeer.proto
 
 .PHONY: upgrade
 upgrade:
@@ -51,14 +56,16 @@ test:
 
 .PHONY: ci
 ci:
-	podman build --quiet --target test \
-		-t wgephemeralpeer-tester .
+	$(REPLACE_GHCR) Dockerfile | \
+		podman build --quiet --target test \
+			-t wgephemeralpeer-tester -f -
 	podman run --rm -v .:/build:Z -w /build \
 		-it wgephemeralpeer-tester make all vuln test vet
 
 .PHONY: build-container
 build-container:
-	podman build --target build -t wgephemeralpeer .
+	$(REPLACE_GHCR) Dockerfile | \
+		podman build --target build -t wgephemeralpeer -f -
 
 .PHONY: build
 build: build-container

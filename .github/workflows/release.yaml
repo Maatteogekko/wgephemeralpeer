@@ -1,0 +1,10 @@
+name: Release
+on:
+  push:
+    tags:
+      - '**'
+jobs:
+  debsum:
+    uses: mullvad/rsw-public/.github/workflows/debsum.yaml@master
+    with:
+      release: release

@@ -1,16 +1,55 @@
-FROM ubuntu:22.04 AS build
-
-ENV GO_FILENAME=go1.22.5.linux-amd64.tar.gz
-ENV GO_FILEHASH=904b924d435eaea086515bc63235b192ea441bd8c9b198c507e85009e6e4c7f0
-ENV PATH="$PATH:/usr/local/go/bin:/root/go/bin"
+# FROM ubuntu:noble-20260113 AS cert
+FROM ubuntu@sha256:cd1dba651b3080c3686ecf4e3c4220f026b521fb76978881737d24f200828b2b AS cert
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl make git zip \
-  && curl -L https://go.dev/dl/${GO_FILENAME} >/tmp/${GO_FILENAME} \
+    ca-certificates
+
+# FROM ubuntu:noble-20260113 AS apt
+FROM ubuntu@sha256:cd1dba651b3080c3686ecf4e3c4220f026b521fb76978881737d24f200828b2b AS apt
+
+ENV APT_SNAPSHOT=20260205T000000Z
+ENV LANG=C.UTF-8
+ENV LC_ALL=C.UTF-8
+
+COPY --from=cert /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+
+RUN echo "APT::Snapshot ${APT_SNAPSHOT};" | tee /etc/apt/apt.conf.d/50snapshot
+
+# Deps for build.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    git \
+    make \
+    zip
+
+# Cleanup for reproducible container.
+RUN apt-get clean \
+  && find /var/log/apt -type f -delete \
+  && rm /var/log/dpkg.log /var/log/alternatives.log /var/cache/ldconfig/aux-cache
+
+# FROM ghcr.io/mullvad/wgephemeralpeer-apt:50e5e984635b29313ad0ce3af35fbd639de22706 AS build
+# The following FROM-line can be substituted by sed, by matching regex: ^FROM ghcr.io/.* AS build$,
+# take care to ensure working substitution when making changes.
+FROM ghcr.io/mullvad/wgephemeralpeer-apt@sha256:6490c34b72071133f254364ac63c669620a412563123466bb2949ac56d29d2f2 AS build
+
+ENV PATH="$PATH:/usr/local/go/bin:/root/go/bin"
+
+# The SHA256 checksum used to verify the go archive can be found at https://go.dev/dl/
+
+ENV GO_FILENAME=go1.26.12.linux-amd64.tar.gz
+ENV GO_FILEHASH=625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f
+
+ENV GOCI_URL=https://github.com/golangci/golangci-lint/releases/download/v2.10.1/golangci-lint-2.10.1-linux-amd64.deb
+ENV GOCI_FILEHASH=8aa9b3aa14f39745eeb7fc7ff50bcac683e785397d1e4bc9afd2184b12c4ce86
+
+RUN curl -s -L https://go.dev/dl/${GO_FILENAME} >/tmp/${GO_FILENAME} \
   && echo ${GO_FILEHASH} /tmp/${GO_FILENAME} | sha256sum --check \
   && tar -C /usr/local -xzf /tmp/${GO_FILENAME}
 
 FROM build AS test
 
 RUN go install golang.org/x/vuln/cmd/govulncheck@latest \
- && go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
+  && curl -s -L ${GOCI_URL} >/tmp/goci.deb \
+  && echo ${GOCI_FILEHASH} /tmp/goci.deb | sha256sum --check \
+  && dpkg -i /tmp/goci.deb
