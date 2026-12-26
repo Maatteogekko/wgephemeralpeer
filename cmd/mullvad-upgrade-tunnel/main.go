@@ -19,6 +19,7 @@ func main() {
 	kem := flag.String("kem", "cme-mlkem", "key encapsulation methods to use when negotiating psk")
 	version := flag.Bool("version", false, "display version and exit")
 	apiAddr := flag.String("api-address", wgephemeralpeer.DefaultAPIAddress.String(), "the address used to connect to the gRPC API")
+	watchMode := flag.Bool("watch", false, "monitor and renew a single Linux WireGuard peer with persistent keepalive")
 	flag.Parse()
 
 	if *version {
@@ -48,7 +49,12 @@ func main() {
 	}
 	options = append(options, wgephemeralpeer.WithAPIAddress(ap))
 
-	if err := wgephemeralpeer.Connect(*iface, options...); err != nil {
+	if *watchMode {
+		err = watch(*iface, ap.Addr(), options)
+	} else {
+		err = wgephemeralpeer.Connect(*iface, options...)
+	}
+	if err != nil {
 		if err == context.DeadlineExceeded {
 			fmt.Fprintf(os.Stderr, "unable to connect to relay, ensure you are able to connect to %v over TCP\n", ap)
 		} else if err == wgephemeralpeer.ErrPeerAlreadyUpgraded {
